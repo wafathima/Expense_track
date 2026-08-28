@@ -3,8 +3,10 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+// backend/src/scripts/createTables.ts
 const pg_1 = require("pg");
 const dotenv_1 = __importDefault(require("dotenv"));
+const bcryptjs_1 = __importDefault(require("bcryptjs"));
 dotenv_1.default.config();
 const pool = new pg_1.Pool({
     host: process.env.DB_HOST,
@@ -16,19 +18,31 @@ const pool = new pg_1.Pool({
 async function createTables() {
     const client = await pool.connect();
     try {
-        console.log(" Starting migration...");
+        console.log("🚀 Starting migration...");
         await client.query("BEGIN");
-        // Create users table
+        // ============================================
+        // 1. DROP existing users table if it exists
+        // ============================================
         await client.query(`
-      CREATE TABLE IF NOT EXISTS users (
+      DROP TABLE IF EXISTS users CASCADE;
+    `);
+        console.log("✅ Dropped existing users table");
+        // ============================================
+        // 2. Create USERS table (SINGLE correct version)
+        // ============================================
+        await client.query(`
+      CREATE TABLE users (
         id SERIAL PRIMARY KEY,
         name VARCHAR(100) NOT NULL,
         email VARCHAR(255) UNIQUE NOT NULL,
+        password_hash VARCHAR(255) NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
-        console.log(" Users table created");
-        // Create categories table with proper columns
+        console.log("✅ Users table created with ALL columns");
+        // ============================================
+        // 3. Create CATEGORIES table
+        // ============================================
         await client.query(`
       CREATE TABLE IF NOT EXISTS categories (
         id SERIAL PRIMARY KEY,
@@ -38,20 +52,10 @@ async function createTables() {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
-        console.log(" Categories table created");
-        // Add missing columns to categories if they don't exist
-        try {
-            await client.query(`
-        ALTER TABLE categories 
-        ADD COLUMN IF NOT EXISTS icon VARCHAR(50),
-        ADD COLUMN IF NOT EXISTS color VARCHAR(20);
-      `);
-            console.log("✅ Added missing columns to categories");
-        }
-        catch (error) {
-            console.log("ℹ️ Columns already exist or couldn't be added");
-        }
-        // Create payment_methods table
+        console.log("✅ Categories table created");
+        // ============================================
+        // 4. Create PAYMENT METHODS table
+        // ============================================
         await client.query(`
       CREATE TABLE IF NOT EXISTS payment_methods (
         id SERIAL PRIMARY KEY,
@@ -60,7 +64,9 @@ async function createTables() {
       );
     `);
         console.log("✅ Payment methods table created");
-        // Create expenses table
+        // ============================================
+        // 5. Create EXPENSES table
+        // ============================================
         await client.query(`
       CREATE TABLE IF NOT EXISTS expenses (
         id SERIAL PRIMARY KEY,
@@ -76,7 +82,9 @@ async function createTables() {
       );
     `);
         console.log("✅ Expenses table created");
-        // Create expense_audit table
+        // ============================================
+        // 6. Create EXPENSE AUDIT table
+        // ============================================
         await client.query(`
       CREATE TABLE IF NOT EXISTS expense_audit (
         id SERIAL PRIMARY KEY,
@@ -86,12 +94,12 @@ async function createTables() {
       );
     `);
         console.log("✅ Audit table created");
-        // DROP existing view if it exists
+        // ============================================
+        // 7. Create EXPENSE REPORT view
+        // ============================================
         await client.query(`
       DROP VIEW IF EXISTS expense_report CASCADE;
     `);
-        console.log("✅ Dropped existing expense_report view");
-        // Create expense_report view
         await client.query(`
       CREATE VIEW expense_report AS
       SELECT 
@@ -110,7 +118,9 @@ async function createTables() {
       LEFT JOIN payment_methods pm ON e.payment_method_id = pm.id;
     `);
         console.log("✅ Expense report view created");
-        // Insert default payment methods
+        // ============================================
+        // 8. Insert Default Payment Methods
+        // ============================================
         await client.query(`
       INSERT INTO payment_methods (name) VALUES
         ('Cash'),
@@ -121,7 +131,9 @@ async function createTables() {
       ON CONFLICT (name) DO NOTHING;
     `);
         console.log("✅ Default payment methods inserted");
-        // Insert default categories (only if they don't exist)
+        // ============================================
+        // 9. Insert Default Categories
+        // ============================================
         await client.query(`
       INSERT INTO categories (name) VALUES
         ('Food'),
@@ -135,7 +147,9 @@ async function createTables() {
       ON CONFLICT (name) DO NOTHING;
     `);
         console.log("✅ Default categories inserted");
-        // Update categories with icons and colors if columns exist
+        // ============================================
+        // 10. Update Categories with Icons and Colors
+        // ============================================
         await client.query(`
       UPDATE categories SET 
         icon = CASE name
@@ -158,17 +172,19 @@ async function createTables() {
           WHEN 'Education' THEN '#98D8C8'
           WHEN 'Other' THEN '#A8A8A8'
         END
-      WHERE name IN ('Food', 'Transport', 'Shopping', 'Entertainment', 'Bills', 'Healthcare', 'Education', 'Other')
-      AND icon IS NULL;
+      WHERE name IN ('Food', 'Transport', 'Shopping', 'Entertainment', 'Bills', 'Healthcare', 'Education', 'Other');
     `);
         console.log("✅ Updated categories with icons and colors");
-        // Insert default user
+        // ============================================
+        // 11. Create Default User with password
+        // ============================================
+        const hashedPassword = await bcryptjs_1.default.hash('password123', 10);
         await client.query(`
-      INSERT INTO users (name, email) VALUES
-        ('John Doe', 'john@example.com')
+      INSERT INTO users (name, email, password_hash) 
+      VALUES ($1, $2, $3)
       ON CONFLICT (email) DO NOTHING;
-    `);
-        console.log("✅ Default user inserted");
+    `, ['John Doe', 'john@example.com', hashedPassword]);
+        console.log("✅ Default user inserted with password");
         await client.query("COMMIT");
         console.log("🎉 Migration completed successfully!");
     }

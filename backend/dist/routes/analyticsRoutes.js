@@ -3,19 +3,31 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+// backend/src/routes/analyticsRoutes.ts
 const express_1 = require("express");
 const db_1 = __importDefault(require("../config/db"));
+const auth_middleware_1 = require("../middleware/auth.middleware");
 const router = (0, express_1.Router)();
-router.get("/summary", async (_req, res) => {
+// ==========================================
+// 🔒 ALL ROUTES REQUIRE AUTHENTICATION
+// ==========================================
+router.use(auth_middleware_1.authenticate); // <-- ADD THIS LINE
+// ==========================================
+// GET EXPENSE SUMMARY
+// (ONLY FOR AUTHENTICATED USER)
+// ==========================================
+router.get("/summary", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID
         const result = await db_1.default.query(`
       SELECT
         COUNT(*) AS total_expenses,
         COALESCE(SUM(amount), 0) AS total_amount,
         COALESCE(AVG(amount), 0) AS average_amount,
         COALESCE(MAX(amount), 0) AS highest_amount
-      FROM expenses;
-    `);
+      FROM expenses
+      WHERE user_id = $1; -- <-- FILTER BY USER
+      `, [userId]);
         res.json(result.rows[0]);
     }
     catch (error) {
@@ -25,20 +37,29 @@ router.get("/summary", async (_req, res) => {
         });
     }
 });
-router.get("/by-category", async (_req, res) => {
+// ==========================================
+// GET CATEGORY BREAKDOWN
+// (ONLY FOR AUTHENTICATED USER)
+// ==========================================
+router.get("/by-category", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID
         const result = await db_1.default.query(`
       SELECT
         categories.id,
         categories.name AS category,
+        categories.icon,
+        categories.color,
         COUNT(expenses.id) AS expense_count,
         COALESCE(SUM(expenses.amount), 0) AS total_amount
       FROM categories
-      LEFT JOIN expenses
-        ON expenses.category_id = categories.id
-      GROUP BY categories.id, categories.name
+      LEFT JOIN expenses 
+        ON expenses.category_id = categories.id 
+        AND expenses.user_id = $1 -- <-- FILTER BY USER
+      GROUP BY categories.id, categories.name, categories.icon, categories.color
+      HAVING COUNT(expenses.id) > 0
       ORDER BY total_amount DESC;
-    `);
+      `, [userId]);
         res.json(result.rows);
     }
     catch (error) {
@@ -48,8 +69,13 @@ router.get("/by-category", async (_req, res) => {
         });
     }
 });
-router.get("/above-average", async (_req, res) => {
+// ==========================================
+// GET ABOVE AVERAGE EXPENSES
+// (ONLY FOR AUTHENTICATED USER)
+// ==========================================
+router.get("/above-average", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID
         const result = await db_1.default.query(`
       SELECT
         expenses.id,
@@ -60,20 +86,16 @@ router.get("/above-average", async (_req, res) => {
         categories.name AS category,
         payment_methods.name AS payment_method
       FROM expenses
-
-      JOIN categories
-        ON expenses.category_id = categories.id
-
-      JOIN payment_methods
-        ON expenses.payment_method_id = payment_methods.id
-
-      WHERE expenses.amount > (
-        SELECT AVG(amount)
-        FROM expenses
-      )
-
+      JOIN categories ON expenses.category_id = categories.id
+      JOIN payment_methods ON expenses.payment_method_id = payment_methods.id
+      WHERE expenses.user_id = $1 -- <-- FILTER BY USER
+        AND expenses.amount > (
+          SELECT AVG(amount)
+          FROM expenses
+          WHERE user_id = $1 -- <-- USER'S OWN AVERAGE
+        )
       ORDER BY expenses.amount DESC;
-    `);
+      `, [userId]);
         res.json(result.rows);
     }
     catch (error) {
@@ -83,8 +105,13 @@ router.get("/above-average", async (_req, res) => {
         });
     }
 });
-router.get("/category-analysis", async (_req, res) => {
+// ==========================================
+// GET CATEGORY ANALYSIS
+// (ONLY FOR AUTHENTICATED USER)
+// ==========================================
+router.get("/category-analysis", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID
         const result = await db_1.default.query(`
       WITH category_totals AS (
         SELECT
@@ -93,19 +120,20 @@ router.get("/category-analysis", async (_req, res) => {
           COUNT(expenses.id) AS expense_count,
           COALESCE(SUM(expenses.amount), 0) AS total_amount
         FROM categories
-        LEFT JOIN expenses
-          ON expenses.category_id = categories.id
+        LEFT JOIN expenses 
+          ON expenses.category_id = categories.id 
+          AND expenses.user_id = $1 -- <-- FILTER BY USER
         GROUP BY categories.id, categories.name
       )
-
       SELECT
         id,
         category,
         expense_count,
         total_amount
       FROM category_totals
+      WHERE expense_count > 0
       ORDER BY total_amount DESC;
-    `);
+      `, [userId]);
         res.json(result.rows);
     }
     catch (error) {
@@ -115,13 +143,19 @@ router.get("/category-analysis", async (_req, res) => {
         });
     }
 });
-router.get("/report", async (_req, res) => {
+// ==========================================
+// GET EXPENSE REPORT
+// (ONLY FOR AUTHENTICATED USER)
+// ==========================================
+router.get("/report", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID
         const result = await db_1.default.query(`
       SELECT *
       FROM expense_report
+      WHERE user_id = $1 -- <-- FILTER BY USER
       ORDER BY expense_date DESC;
-    `);
+      `, [userId]);
         res.json(result.rows);
     }
     catch (error) {
@@ -131,9 +165,13 @@ router.get("/report", async (_req, res) => {
         });
     }
 });
-// Monthly spending
-router.get("/monthly", async (_req, res) => {
+// ==========================================
+// GET MONTHLY SPENDING
+// (ONLY FOR AUTHENTICATED USER)
+// ==========================================
+router.get("/monthly", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID
         const result = await db_1.default.query(`
       SELECT 
         DATE_TRUNC('month', expense_date) AS month,
@@ -141,10 +179,11 @@ router.get("/monthly", async (_req, res) => {
         COALESCE(SUM(amount), 0) AS total_amount,
         COALESCE(AVG(amount), 0) AS average_amount
       FROM expenses
+      WHERE user_id = $1 -- <-- FILTER BY USER
       GROUP BY DATE_TRUNC('month', expense_date)
       ORDER BY month DESC
       LIMIT 12;
-    `);
+      `, [userId]);
         res.json(result.rows);
     }
     catch (error) {
@@ -154,9 +193,13 @@ router.get("/monthly", async (_req, res) => {
         });
     }
 });
-// Expense details with full info
+// ==========================================
+// GET EXPENSE DETAILS
+// (MUST BELONG TO AUTHENTICATED USER)
+// ==========================================
 router.get("/expense-details/:id", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID
         const { id } = req.params;
         const result = await db_1.default.query(`
       SELECT 
@@ -170,8 +213,8 @@ router.get("/expense-details/:id", async (req, res) => {
       JOIN users u ON e.user_id = u.id
       LEFT JOIN categories c ON e.category_id = c.id
       LEFT JOIN payment_methods pm ON e.payment_method_id = pm.id
-      WHERE e.id = $1;
-      `, [id]);
+      WHERE e.id = $1 AND e.user_id = $2; -- <-- FILTER BY USER
+      `, [id, userId]);
         if (result.rows.length === 0) {
             return res.status(404).json({
                 message: "Expense not found",

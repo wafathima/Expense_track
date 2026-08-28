@@ -3,18 +3,25 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+// backend/src/routes/expenseRoutes.ts
 const express_1 = require("express");
 const db_1 = __importDefault(require("../config/db"));
+const auth_middleware_1 = require("../middleware/auth.middleware");
 const expense_validator_1 = require("../validators/expense.validator");
 const router = (0, express_1.Router)();
+// ==========================================
+// 🔒 ALL ROUTES REQUIRE AUTHENTICATION
+// ==========================================
+router.use(auth_middleware_1.authenticate);
 // ==========================================
 // GET ALL EXPENSES + SEARCH + FILTER
 // ==========================================
 router.get("/", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID FROM AUTH
         const { search, category_id, payment_method_id, } = req.query;
-        const values = [];
-        const conditions = [];
+        const values = [userId]; // <-- FIRST PARAMETER IS USER ID
+        const conditions = ["expenses.user_id = $1"]; // <-- ALWAYS FILTER BY USER
         if (search) {
             values.push(`%${search}%`);
             conditions.push(`
@@ -32,9 +39,7 @@ router.get("/", async (req, res) => {
             values.push(payment_method_id);
             conditions.push(`expenses.payment_method_id = $${values.length}`);
         }
-        const whereClause = conditions.length > 0
-            ? `WHERE ${conditions.join(" AND ")}`
-            : "";
+        const whereClause = `WHERE ${conditions.join(" AND ")}`;
         const result = await db_1.default.query(`
       SELECT
         expenses.id,
@@ -49,18 +54,10 @@ router.get("/", async (req, res) => {
         expenses.amount,
         expenses.expense_date
       FROM expenses
-
-      JOIN users
-        ON expenses.user_id = users.id
-
-      JOIN categories
-        ON expenses.category_id = categories.id
-
-      JOIN payment_methods
-        ON expenses.payment_method_id = payment_methods.id
-
+      JOIN users ON expenses.user_id = users.id
+      JOIN categories ON expenses.category_id = categories.id
+      JOIN payment_methods ON expenses.payment_method_id = payment_methods.id
       ${whereClause}
-
       ORDER BY expenses.expense_date DESC;
       `, values);
         res.json(result.rows);
@@ -72,9 +69,13 @@ router.get("/", async (req, res) => {
         });
     }
 });
-// Add this new endpoint for date range filtering
+// ==========================================
+// GET EXPENSES BY DATE RANGE
+// (ONLY FOR THE AUTHENTICATED USER)
+// ==========================================
 router.get("/filter-by-date", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID
         const { start_date, end_date } = req.query;
         if (!start_date || !end_date) {
             return res.status(400).json({
@@ -98,9 +99,11 @@ router.get("/filter-by-date", async (req, res) => {
       JOIN users ON expenses.user_id = users.id
       JOIN categories ON expenses.category_id = categories.id
       JOIN payment_methods ON expenses.payment_method_id = payment_methods.id
-      WHERE expenses.expense_date BETWEEN $1 AND $2
+      WHERE expenses.user_id = $1 
+        AND expenses.expense_date BETWEEN $2 AND $3
       ORDER BY expenses.expense_date DESC;
-      `, [start_date, end_date]);
+      `, [userId, start_date, end_date] // <-- FILTER BY USER
+        );
         res.json(result.rows);
     }
     catch (error) {
@@ -112,6 +115,7 @@ router.get("/filter-by-date", async (req, res) => {
 });
 // ==========================================
 // CREATE EXPENSE
+// (AUTOMATICALLY ASSIGNED TO AUTHENTICATED USER)
 // ==========================================
 router.post("/", async (req, res) => {
     // Validate BEFORE connecting to database
@@ -122,14 +126,15 @@ router.post("/", async (req, res) => {
             errors: validatedData.error.flatten().fieldErrors,
         });
     }
-    const { user_id, category_id, payment_method_id, title, description, amount, expense_date, } = validatedData.data;
+    // REMOVE user_id from request body - USE AUTHENTICATED USER INSTEAD
+    const userId = req.user?.id; // <-- GET FROM AUTH
+    const { category_id, payment_method_id, title, description, amount, expense_date, } = validatedData.data;
     const client = await db_1.default.connect();
     try {
-        // Start transaction
         await client.query("BEGIN");
         const result = await client.query(`
       INSERT INTO expenses (
-        user_id,
+        user_id,        -- <-- USE AUTHENTICATED USER ID
         category_id,
         payment_method_id,
         title,
@@ -140,7 +145,7 @@ router.post("/", async (req, res) => {
       VALUES ($1, $2, $3, $4, $5, $6, $7)
       RETURNING *;
       `, [
-            user_id,
+            userId, // <-- USER ID FROM AUTH
             category_id,
             payment_method_id,
             title,
@@ -148,7 +153,6 @@ router.post("/", async (req, res) => {
             amount,
             expense_date,
         ]);
-        // Save transaction
         await client.query("COMMIT");
         res.status(201).json({
             message: "Expense created successfully",
@@ -156,7 +160,6 @@ router.post("/", async (req, res) => {
         });
     }
     catch (error) {
-        // Undo transaction if something fails
         await client.query("ROLLBACK");
         console.error("Error creating expense:", error);
         res.status(500).json({
@@ -164,15 +167,16 @@ router.post("/", async (req, res) => {
         });
     }
     finally {
-        // Return client to pool
         client.release();
     }
 });
 // ==========================================
 // UPDATE EXPENSE
+// (MUST BELONG TO AUTHENTICATED USER)
 // ==========================================
 router.put("/:id", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID
         const { id } = req.params;
         // Validate update data
         const validatedData = expense_validator_1.updateExpenseSchema.safeParse(req.body);
@@ -183,6 +187,14 @@ router.put("/:id", async (req, res) => {
             });
         }
         const { category_id, payment_method_id, title, description, amount, expense_date, } = validatedData.data;
+        // FIRST: Check if expense exists AND belongs to user
+        const checkResult = await db_1.default.query("SELECT id FROM expenses WHERE id = $1 AND user_id = $2", [id, userId]);
+        if (checkResult.rows.length === 0) {
+            return res.status(404).json({
+                message: "Expense not found or you don't have permission",
+            });
+        }
+        // THEN: Update the expense
         const result = await db_1.default.query(`
       UPDATE expenses
       SET
@@ -191,8 +203,9 @@ router.put("/:id", async (req, res) => {
         title = $3,
         description = $4,
         amount = $5,
-        expense_date = $6
-      WHERE id = $7
+        expense_date = $6,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = $7 AND user_id = $8
       RETURNING *;
       `, [
             category_id,
@@ -202,6 +215,7 @@ router.put("/:id", async (req, res) => {
             amount,
             expense_date,
             id,
+            userId, // <-- ENSURE USER OWNS THE EXPENSE
         ]);
         if (result.rows.length === 0) {
             return res.status(404).json({
@@ -222,18 +236,18 @@ router.put("/:id", async (req, res) => {
 });
 // ==========================================
 // DELETE EXPENSE
+// (MUST BELONG TO AUTHENTICATED USER)
 // ==========================================
 router.delete("/:id", async (req, res) => {
     try {
+        const userId = req.user?.id; // <-- GET USER ID
         const { id } = req.params;
-        const result = await db_1.default.query(`
-      DELETE FROM expenses
-      WHERE id = $1
-      RETURNING *;
-      `, [id]);
+        // DELETE only if expense belongs to user
+        const result = await db_1.default.query("DELETE FROM expenses WHERE id = $1 AND user_id = $2 RETURNING *", [id, userId] // <-- ENSURE USER OWNS THE EXPENSE
+        );
         if (result.rows.length === 0) {
             return res.status(404).json({
-                message: "Expense not found",
+                message: "Expense not found or you don't have permission",
             });
         }
         res.json({
@@ -249,11 +263,9 @@ router.delete("/:id", async (req, res) => {
     }
 });
 // ==========================================
-// CREATE EXPENSE + AUDIT
-// TRANSACTION DEMONSTRATION
+// CREATE EXPENSE + AUDIT (WITH AUTH)
 // ==========================================
 router.post("/with-audit", async (req, res) => {
-    // Validate before getting database connection
     const validatedData = expense_validator_1.createExpenseSchema.safeParse(req.body);
     if (!validatedData.success) {
         return res.status(400).json({
@@ -261,15 +273,15 @@ router.post("/with-audit", async (req, res) => {
             errors: validatedData.error.flatten().fieldErrors,
         });
     }
-    const { user_id, category_id, payment_method_id, title, description, amount, expense_date, } = validatedData.data;
+    const userId = req.user?.id; // <-- GET FROM AUTH
+    const { category_id, payment_method_id, title, description, amount, expense_date, } = validatedData.data;
     const client = await db_1.default.connect();
     try {
-        // Start transaction
         await client.query("BEGIN");
-        // 1. Create expense
+        // 1. Create expense with authenticated user
         const expenseResult = await client.query(`
       INSERT INTO expenses (
-        user_id,
+        user_id,        -- <-- USE AUTHENTICATED USER
         category_id,
         payment_method_id,
         title,
@@ -280,7 +292,7 @@ router.post("/with-audit", async (req, res) => {
       VALUES ($1, $2, $3, $4, $5, $6, $7)
       RETURNING *;
       `, [
-            user_id,
+            userId, // <-- USER ID FROM AUTH
             category_id,
             payment_method_id,
             title,
@@ -297,7 +309,6 @@ router.post("/with-audit", async (req, res) => {
       )
       VALUES ($1, $2);
       `, [expense.id, "CREATE"]);
-        // Everything succeeded
         await client.query("COMMIT");
         res.status(201).json({
             message: "Expense and audit created successfully",
@@ -305,7 +316,6 @@ router.post("/with-audit", async (req, res) => {
         });
     }
     catch (error) {
-        // Something failed → undo everything
         await client.query("ROLLBACK");
         console.error("Transaction failed:", error);
         res.status(500).json({
@@ -313,7 +323,6 @@ router.post("/with-audit", async (req, res) => {
         });
     }
     finally {
-        // Return connection to pool
         client.release();
     }
 });

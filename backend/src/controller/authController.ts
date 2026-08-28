@@ -1,7 +1,8 @@
 // backend/src/controller/authController.ts
 import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
+// import jwt from "jsonwebtoken";
+import jwt, { SignOptions } from "jsonwebtoken";
 import pool from "../config/db";
 import dotenv from "dotenv";
 
@@ -52,11 +53,21 @@ export const register = async (req: Request, res: Response) => {
       throw new Error("JWT_SECRET is not defined");
     }
 
-    const token = jwt.sign(
-      { id: user.id, email: user.email, name: user.name },
-      JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || "7d" }
-    );
+    // const token = jwt.sign(
+    //   { id: user.id, email: user.email, name: user.name },
+    //   JWT_SECRET,
+    //   { expiresIn: process.env.JWT_EXPIRES_IN || "7d" }
+    // );
+
+    const jwtOptions: SignOptions = {
+  expiresIn: (process.env.JWT_EXPIRES_IN || "7d") as SignOptions["expiresIn"],
+};
+
+const token = jwt.sign(
+  { id: user.id, email: user.email, name: user.name },
+  JWT_SECRET,
+  jwtOptions
+);
 
     res.status(201).json({
       message: "User registered successfully",
@@ -109,11 +120,21 @@ export const login = async (req: Request, res: Response) => {
       throw new Error("JWT_SECRET is not defined");
     }
 
-    const token = jwt.sign(
-      { id: user.id, email: user.email, name: user.name },
-      JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || "7d" }
-    );
+    // const token = jwt.sign(
+    //   { id: user.id, email: user.email, name: user.name },
+    //   JWT_SECRET,
+    //   { expiresIn: process.env.JWT_EXPIRES_IN || "7d" }
+    // );
+
+    const jwtOptions: SignOptions = {
+  expiresIn: (process.env.JWT_EXPIRES_IN || "7d") as SignOptions["expiresIn"],
+};
+
+const token = jwt.sign(
+  { id: user.id, email: user.email, name: user.name },
+  JWT_SECRET,
+  jwtOptions
+);
 
     res.json({
       message: "Login successful",
