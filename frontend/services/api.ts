@@ -55,7 +55,7 @@ api.interceptors.response.use(
       
       // Show alert in browser (for development)
       if (typeof window !== 'undefined') {
-        alert('⚠️ Cannot connect to backend server. Please make sure the backend is running on http://localhost:5000');
+        alert('⚠️ Cannot connect to backend server. Please try again.');
       }
     } else if (error.response) {
       // Server responded with error
@@ -74,7 +74,9 @@ api.interceptors.response.use(
 // Health check function
 export const checkBackendHealth = async () => {
   try {
-    const response = await axios.get('http://localhost:5000/health', {
+    // const response = await axios.get('http://localhost:5000/health'
+       const response = await axios.get('api/health'
+      , {
       timeout: 3000,
     });
     console.log('✅ Backend is healthy:', response.data);
