@@ -75,7 +75,7 @@ api.interceptors.response.use(
 export const checkBackendHealth = async () => {
   try {
     // const response = await axios.get('http://localhost:5000/health'
-       const response = await axios.get('api/health'
+       const response = await axios.get('/health'
       , {
       timeout: 3000,
     });
