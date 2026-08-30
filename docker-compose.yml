@@ -6,7 +6,7 @@ services:
 
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: hellome
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: expense_tracker
 
     ports:
@@ -34,9 +34,9 @@ services:
       DB_PORT: 5432
       DB_NAME: expense_tracker
       DB_USER: postgres
-      DB_PASSWORD: hellome
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
 
-      JWT_SECRET: supersecretkey
+      JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRES_IN: 7d
 
       FRONTEND_URL: http://localhost:3000
